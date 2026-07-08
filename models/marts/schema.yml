@@ -1,0 +1,301 @@
+version: 2
+
+models:
+  - name: dim_projects
+    description: >
+      One row per Horizon Europe project. Primary key: project_id.
+      Contains project metadata and a pre-computed budget discrepancy flag
+      comparing the declared EC grant against the sum of organisation-level contributions.
+      Source: stg_cordis__projects (preprocessed from data/raw/project.csv).
+    columns:
+      - name: project_id
+        description: >
+          CORDIS internal project identifier. VARCHAR — treated as a categorical key,
+          never used arithmetically. Primary key.
+        data_tests:
+          - unique
+          - not_null
+
+      - name: acronym
+        description: Short project name used in publications and grant agreements.
+
+      - name: status
+        description: >
+          Project lifecycle status as reported by CORDIS.
+          Common values: SIGNED, CLOSED, TERMINATED.
+
+      - name: title
+        description: Full official project title from the grant agreement.
+
+      - name: objective
+        description: >
+          Free-text scientific or policy objective written by the project coordinator.
+          Can be several paragraphs long. The source CSV contains unescaped double-quotes
+          in this field, which is why project.csv is preprocessed before loading.
+
+      - name: keywords
+        description: >
+          Comma-separated research keywords supplied by the project coordinator.
+          Not normalised — formatting varies across projects.
+
+      - name: ec_grant_eur
+        description: >
+          Maximum EC contribution to the project in euros (source column: ecMaxContribution).
+          This is the ceiling the EC has committed to fund; actual spend may differ.
+          Renamed from ec_max_contribution_eur at the mart boundary for brevity.
+
+      - name: budget_discrepancy_found
+        description: >
+          TRUE when |ec_grant_eur - SUM(org ec_funding)| > 20 EUR. Flags projects where
+          the declared project-level budget does not reconcile with the sum of
+          organisation-level contributions. 50 of 22,528 projects (0.22%) are flagged.
+          NULL for projects where ec_grant_eur is itself NULL.
+
+      - name: budget_discrepancy
+        description: >
+          Absolute discrepancy in euros between ec_grant_eur and the sum of org
+          contributions, rounded to 2 decimal places. Meaningful only when
+          budget_discrepancy_found = TRUE. Largest known case: EUROfusion (~115M EUR),
+          where funding is channelled through a coordinating body rather than individual
+          org rows.
+
+      - name: start_date
+        description: Official project start date per the grant agreement.
+
+      - name: end_date
+        description: Official project end date per the grant agreement.
+
+      - name: master_call
+        description: >
+          Horizon Europe call identifier under which the project was funded
+          (e.g. HORIZON-MSCA-2022-PF-01).
+
+      - name: funding_scheme
+        description: >
+          Funding instrument type (e.g. RIA = Research and Innovation Action,
+          IA = Innovation Action, MSCA-PF = Marie Sklodowska-Curie Postdoctoral
+          Fellowship, CSA = Coordination and Support Action).
+
+  - name: dim_organisations
+    description: >
+      One row per unique organisation across all Horizon Europe projects.
+      Deduplicated from 136,514 source rows (one row per project x org participation)
+      by selecting the most recently updated record for each organisation_id.
+      Primary key: organisation_id.
+      Data quality note: the same organisation can appear with slightly different
+      name or address details across projects; deduplication picks the latest snapshot.
+    columns:
+      - name: organisation_id
+        description: >
+          CORDIS internal organisation identifier. VARCHAR. Primary key.
+          Stable across projects — the same org carries the same ID regardless of
+          how many projects it participates in.
+        data_tests:
+          - unique
+          - not_null
+
+      - name: name
+        description: Full legal name of the organisation.
+
+      - name: short_name
+        description: Abbreviated name or acronym used internally. NULL when not provided by CORDIS.
+
+      - name: is_sme
+        description: >
+          TRUE if the organisation is classified as a Small or Medium-sized Enterprise
+          under EU SME criteria. Source value is the string 'true'/'false'; cast to boolean
+          in staging.
+
+      - name: activity_type
+        description: >
+          CORDIS categorisation of organisation type. Common codes:
+          HES = Higher or Secondary Education, REC = Research Centre,
+          PRC = Private Company (non-SME), SME = Small or Medium Enterprise,
+          PUB = Public Body, OTH = Other.
+
+      - name: city
+        description: >
+          City of the organisation's registered address. Title-cased in the intermediate
+          model (source uses ALL CAPS). Trailing comma artifacts present in a small number
+          of source rows are stripped before title-casing.
+
+      - name: country_code
+        description: ISO 3166-1 alpha-2 country code of the organisation's registered address.
+
+      - name: geo_latitude
+        description: >
+          Latitude component of the CORDIS geolocation field, split from a "lat,lon" string
+          and cast to DOUBLE. NULL when the source has no geolocation for this organisation.
+
+      - name: geo_longitude
+        description: >
+          Longitude component of the CORDIS geolocation field, split from a "lat,lon" string
+          and cast to DOUBLE. NULL when the source has no geolocation for this organisation.
+
+  - name: fct_funding
+    description: >
+      One row per organisation x project x role combination. Represents a measurable
+      EC funding participation event. Grain: a single organisation's participation in a
+      single project under a single role.
+      Some organisations hold multiple roles in the same project (e.g. participant and
+      associatedPartner simultaneously); these produce multiple rows and are correct,
+      not duplicates. Approximately 234 org x project pairs have this multi-role pattern.
+      Source: int_funding, which deduplicates to one row per (org, project, role),
+      keeping the higher ec_funding value when the same role appears twice in the source.
+    columns:
+      - name: organisation_id
+        description: Foreign key to dim_organisations.organisation_id.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_organisations')
+                field: organisation_id
+
+      - name: project_id
+        description: Foreign key to dim_projects.project_id.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_projects')
+                field: project_id
+
+      - name: ec_funding
+        description: >
+          EC contribution to this organisation for this project in euros.
+          Associated partners and third parties typically receive 0.0 — this is by
+          CORDIS design (they participate without a direct grant). Never NULL; source
+          NULLs are coerced to 0 in staging.
+        data_tests:
+          - not_null
+
+      - name: role
+        description: >
+          The organisation's role in this project consortium.
+          coordinator: manages the project and holds the grant agreement;
+          participant: co-funded consortium member;
+          associatedPartner: involved in project activities but not directly funded by EC;
+          thirdParty: contributing to a participant's work without a direct grant relationship.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values:
+                  - coordinator
+                  - participant
+                  - associatedPartner
+                  - thirdParty
+
+      - name: participant_order_in_project
+        description: >
+          Numeric position of this organisation in the consortium list, stored as VARCHAR.
+          Participant 1 is typically the coordinator. Order is assigned by CORDIS at
+          grant signature and does not change if organisations leave the project.
+
+  - name: fct_funding_by_country
+    description: >
+      One row per country. Total EC funding received by organisations registered in
+      that country, aggregated across every project x organisation funding relationship
+      in fct_funding. Country is the organisation's registered country
+      (dim_organisations.country_code), not the country of project coordination.
+    columns:
+      - name: country_code
+        description: ISO 3166-1 alpha-2 country code of the recipient organisations.
+        data_tests:
+          - unique
+
+      - name: total_ec_funding
+        description: >
+          Sum of ec_funding across all organisations registered in this country, in euros,
+          rounded to the nearest whole euro.
+        data_tests:
+          - not_null
+
+  - name: fct_top_recipient_organisations
+    description: >
+      One row per organisation. Aggregated EC funding and project participation across
+      all of an organisation's funding relationships in fct_funding, ranked by total
+      funding received (highest first).
+    columns:
+      - name: organisation_name
+        description: Full legal name of the organisation (dim_organisations.name).
+
+      - name: country_code
+        description: ISO 3166-1 alpha-2 country code of the organisation's registered address.
+
+      - name: total_ec_funding
+        description: >
+          Sum of ec_funding across every project this organisation participated in, in euros,
+          rounded to the nearest whole euro.
+        data_tests:
+          - not_null
+
+      - name: funding_rank
+        description: >
+          Rank of the organisation by total_ec_funding, descending (1 = biggest beneficiary).
+          Computed with rank(), so tied totals share a rank and the next rank is skipped.
+
+      - name: project_count
+        description: Number of distinct projects the organisation participated in, across any role.
+        data_tests:
+          - not_null
+
+  - name: fct_funding_concentration_by_country
+    description: >
+      One row per country. Built on fct_funding_by_country, adds each country's share of
+      total EC funding and the cumulative share when countries are ordered from biggest to
+      smallest recipient. Supports "top N countries hold X% of all funding" questions and
+      Pareto-style concentration charts.
+    columns:
+      - name: country_code
+        description: ISO 3166-1 alpha-2 country code of the recipient organisations.
+        data_tests:
+          - unique
+          - not_null
+
+      - name: total_ec_funding
+        description: >
+          Sum of ec_funding across all organisations registered in this country, in euros,
+          rounded to the nearest whole euro. Same value as fct_funding_by_country.total_ec_funding.
+        data_tests:
+          - not_null
+
+      - name: funding_rank
+        description: >
+          Rank of the country by total_ec_funding, descending (1 = largest recipient).
+          Computed with rank(), so tied totals share a rank and the next rank is skipped.
+
+      - name: share_of_total_funding
+        description: >
+          total_ec_funding as a fraction of funding across all countries (e.g. 0.15 = 15%),
+          rounded to 4 decimal places.
+        data_tests:
+          - not_null
+
+      - name: cumulative_share_of_total_funding
+        description: >
+          Running sum of share_of_total_funding for this country and every country ranked
+          above it, rounded to 4 decimal places. The value at funding_rank = N answers
+          "what share of all funding do the top N countries hold". Reaches 1.0 at the
+          lowest-ranked country.
+        data_tests:
+          - not_null
+
+  - name: fct_funding_by_start_year
+    description: >
+      One row per project start year. Total EC funding aggregated by the calendar year
+      of dim_projects.start_date, across every project x organisation funding
+      relationship in fct_funding.
+    columns:
+      - name: start_year
+        description: Calendar year extracted from the project's start_date.
+        data_tests:
+          - unique
+          - not_null
+
+      - name: total_ec_funding
+        description: >
+          Sum of ec_funding across all projects starting in this year, in euros,
+          rounded to the nearest whole euro.
+        data_tests:
+          - not_null

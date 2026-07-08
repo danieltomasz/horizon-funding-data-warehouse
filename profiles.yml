@@ -1,0 +1,15 @@
+horizon_funding_data_warehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ./cordis.duckdb   # relative to where dbt is invoked (project root)
+      schema: main            # DuckDB default schema; models land in main.<model_name>
+      threads: 4              # parallel model execution (not DuckDB's internal thread count)
+      external_root: "."      # anchors relative paths in sources.yml external_location
+      module_paths: ["."]     # add project root to sys.path so the plugin below is importable
+      plugins:
+        # Runs scripts/clean_project_csv.py at connection open (before any model reads the
+        # CSV), regenerating data/raw/project_clean.csv whenever data/raw/project.csv changes.
+        # This is our pre-build hook: dbt's SQL on-run-start hooks can't invoke Python.
+        - module: scripts.dbt_clean_plugin

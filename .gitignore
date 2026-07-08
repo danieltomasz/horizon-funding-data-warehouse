@@ -1,0 +1,28 @@
+
+target/
+dbt_packages/
+logs/
+
+# DuckDB database and its transient write-ahead log (rebuilt by `dbt build`)
+cordis.duckdb
+cordis.duckdb.wal
+
+# Python bytecode cache (scripts/ package + dbt-duckdb plugin)
+__pycache__/
+*.py[cod]
+
+# dbt's per-machine anonymous usage id
+.user.yml
+
+# Local ad-hoc analysis scratchpads — not part of the project deliverable
+query.py
+draft.txt
+
+# Per-machine Claude Code settings (the shared .claude/settings.json is committed)
+.claude/settings.local.json
+
+# Preprocessed copy of project.csv — regenerated on every `dbt build` by the
+# clean-CSV plugin, so it is never committed. The raw source extracts
+# (project.csv, organization.csv) ARE committed so the repo ships with a working
+# dataset — see README "Data Sources".
+data/raw/project_clean.csv

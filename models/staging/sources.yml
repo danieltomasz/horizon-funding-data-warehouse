@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: cordis
+    description: "Raw CORDIS Horizon Europe data extracts (cordis.europa.eu/dataextracts)"
+    tables:
+      - name: project
+        description: "Horizon Europe project metadata — one row per funded project"
+        # No external_location: the objective field contains unescaped double-quotes that defeat
+        # DuckDB's CSV sniffer. The columns dict workaround is also blocked because dbt-duckdb
+        # runs str.format_map() on external_location strings, which chokes on {'key': 'val'} syntax.
+        # stg_cordis__projects.sql references the CSV directly via read_csv() instead.
+
+      - name: organization
+        description: "Organizations participating in Horizon Europe projects — one row per project × org"
+        meta:
+          # all_varchar=true forces every column to VARCHAR so the staging model controls all
+          # type casting. auto_detect is unreliable on this file: it typed contentUpdateDate as
+          # TIMESTAMP (which broke nullif(col,'')) and endOfParticipation as BOOLEAN, and typed the
+          # money columns inconsistently. Reading everything as text and casting explicitly (as the
+          # projects model does) is robust. strict_mode=false is still needed for dialect sniffing.
+          external_location: "read_csv('data/raw/organization.csv', delim=';', header=true, auto_detect=true, all_varchar=true, strict_mode=false)"
