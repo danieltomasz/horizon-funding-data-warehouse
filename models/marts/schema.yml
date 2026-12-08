@@ -299,3 +299,44 @@ models:
           rounded to the nearest whole euro.
         data_tests:
           - not_null
+
+  - name: fct_electrophysiology_projects
+    description: >
+      One row per project about EEG or electrophysiology, matched as broadly as possible
+      in title, objective and keywords (EEG variants such as sEEG/iEEG/EEGs,
+      electroencephalography, electrophysiology). Project acronyms that merely contain
+      "EEG" are excluded. Matching rule is documented in the model SQL and pinned by
+      tests/assert_electrophysiology_matching.sql.
+    columns:
+      - name: project_id
+        description: CORDIS project identifier. Primary key; foreign key to dim_projects.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_projects')
+                field: project_id
+
+      - name: matched_terms
+        description: >
+          Sorted distinct lowercase words that matched (e.g. ['eeg', 'electrophysiology']).
+          Audit this column for false positives after loading a new extract.
+        data_tests:
+          - not_null
+
+      - name: has_match_in_title
+        description: True if a term matched in the project title.
+      - name: has_match_in_objective
+        description: True if a term matched in the objective (abstract).
+      - name: has_match_in_keywords
+        description: True if a term matched in the keywords.
+
+      - name: ec_grant_eur
+        description: Declared EC maximum contribution for the project, in euros.
+
+      - name: organisation_count
+        description: Number of distinct participating organisations.
+
+      - name: country_codes
+        description: Sorted distinct country codes of participating organisations.
