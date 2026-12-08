@@ -26,3 +26,4 @@ draft.txt
 # (project.csv, organization.csv) ARE committed so the repo ships with a working
 # dataset — see README "Data Sources".
 data/raw/project_clean.csv
+.venv/
